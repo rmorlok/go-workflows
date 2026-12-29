@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cschleiden/go-workflows/backend/history"
 	"github.com/cschleiden/go-workflows/workflow"
 	"github.com/stretchr/testify/require"
 )
@@ -241,4 +242,30 @@ func Test_Timers_MultipleTimers(t *testing.T) {
 	_, werr := tester.WorkflowResult()
 	require.NoError(t, werr)
 	tester.AssertExpectations(t)
+}
+
+// Test_Timers_ActivityRunsUntilResultProcessed verifies that an activity keeps the
+// tester in wall-clock mode until its result is processed, not merely queued.
+func Test_Timers_ActivityRunsUntilResultProcessed(t *testing.T) {
+	wf := func(ctx workflow.Context) error { return nil }
+	tester := NewWorkflowTester[any](wf)
+	tester.OnActivityByName("activity", func() error { return nil }).Return(nil)
+
+	event := history.NewPendingEvent(
+		tester.Now(),
+		history.EventType_ActivityScheduled,
+		&history.ActivityScheduledAttributes{Name: "activity"},
+		history.ScheduleEventID(1),
+	)
+	tester.scheduleActivity(tester.wfi, tester.wfm, event)
+
+	// Take the result off the queue without processing it, and give the activity
+	// goroutine time to exit. The activity must still count as running.
+	callback := <-tester.callbacks
+	time.Sleep(20 * time.Millisecond)
+	require.Equal(t, TM_WallClock, tester.newTimerMode())
+
+	// Processing the result allows time travel again.
+	require.Equal(t, history.EventType_ActivityCompleted, callback().HistoryEvent.Type)
+	require.Equal(t, TM_TimeTravel, tester.newTimerMode())
 }
