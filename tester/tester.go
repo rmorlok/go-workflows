@@ -177,6 +177,8 @@ type workflowTester[TResult any] struct {
 
 	subWorkflowListener func(*core.WorkflowInstance, string)
 
+	// runningActivities counts activities whose results the Execute loop has not
+	// processed yet. The loop uses it to choose between time travel and wall clock.
 	runningActivities int32
 
 	logger *slog.Logger
@@ -654,8 +656,6 @@ func (wt *workflowTester[TResult]) scheduleActivity(wfi *core.WorkflowInstance, 
 	atomic.AddInt32(&wt.runningActivities, 1)
 
 	go func() {
-		defer atomic.AddInt32(&wt.runningActivities, -1)
-
 		var activityErr error
 		var activityResult payload.Payload
 
@@ -724,6 +724,12 @@ func (wt *workflowTester[TResult]) scheduleActivity(wfi *core.WorkflowInstance, 
 		}
 
 		wt.callbacks <- func() *history.WorkflowEvent {
+			// Count the activity as running until the Execute loop processes its
+			// result. Decrementing in this goroutine races with that loop: after the
+			// send, the next timer can wrongly use the wall clock; before the send,
+			// the clock can jump past a result that is about to arrive.
+			atomic.AddInt32(&wt.runningActivities, -1)
+
 			var ne *history.Event
 
 			if activityErr != nil {
