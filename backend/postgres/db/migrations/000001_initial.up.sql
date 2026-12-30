@@ -1,5 +1,4 @@
-DROP TABLE IF EXISTS {{ .Instances }};
-
+-- Fail on a table name collision, even when the migration tracker is empty.
 CREATE TABLE {{ .Instances }} (
   id bigserial NOT NULL PRIMARY KEY,
   instance_id varchar(128) NOT NULL,
@@ -21,7 +20,6 @@ CREATE UNIQUE INDEX {{ .IdxInstancesInstanceIDExecutionID }} on {{ .Instances }}
 CREATE INDEX {{ .IdxInstancesLockedUntilCompletedAtQueue }} ON {{ .Instances }} (completed_at, locked_until, sticky_until, worker, queue);
 CREATE INDEX {{ .IdxInstancesParentInstanceIDParentExecutionID }} ON {{ .Instances }} (parent_instance_id, parent_execution_id);
 
-DROP TABLE IF EXISTS {{ .PendingEvents }};
 CREATE TABLE {{ .PendingEvents }} (
   id bigserial NOT NULL PRIMARY KEY,
   event_id varchar(128) NOT NULL,
@@ -37,8 +35,7 @@ CREATE TABLE {{ .PendingEvents }} (
 CREATE INDEX {{ .IdxPendingEventsInIDExID }} ON {{ .PendingEvents }} (instance_id, execution_id);
 CREATE INDEX {{ .IdxPendingEventsInIDExIDVisibleAtScheduleEventID }} ON {{ .PendingEvents }} (instance_id, execution_id, visible_at, schedule_event_id);
 
-DROP TABLE IF EXISTS {{ .History }};
-CREATE TABLE IF NOT EXISTS {{ .History }} (
+CREATE TABLE {{ .History }} (
   id bigserial NOT NULL PRIMARY KEY,
   event_id varchar(128) NOT NULL,
   sequence_id bigserial NOT NULL,
@@ -53,8 +50,7 @@ CREATE TABLE IF NOT EXISTS {{ .History }} (
 CREATE INDEX {{ .IdxHistoryInstanceIDExecutionID }} ON {{ .History }} (instance_id, execution_id);
 CREATE INDEX {{ .IdxHistoryInstanceIDExecutionIDSequence }} ON {{ .History }} (instance_id, execution_id, sequence_id);
 
-DROP TABLE IF EXISTS {{ .Activities }};
-CREATE TABLE IF NOT EXISTS {{ .Activities }} (
+CREATE TABLE {{ .Activities }} (
   id bigserial NOT NULL PRIMARY KEY,
   activity_id varchar(128) NOT NULL,
   instance_id varchar(128) NOT NULL,
@@ -71,7 +67,6 @@ CREATE TABLE IF NOT EXISTS {{ .Activities }} (
 CREATE UNIQUE INDEX {{ .IdxActivitiesInstanceIDExecutionIDActivityIDWorker }} ON {{ .Activities }} (instance_id, execution_id, activity_id, worker);
 CREATE INDEX {{ .IdxActivitiesLockedUntilQueue }} ON {{ .Activities }} (locked_until, queue);
 
-DROP TABLE IF EXISTS {{ .Attributes }};
 CREATE TABLE {{ .Attributes }} (
   id BIGSERIAL NOT NULL PRIMARY KEY,
   event_id varchar(128) NOT NULL,

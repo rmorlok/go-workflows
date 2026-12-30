@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -30,6 +31,29 @@ import (
 
 //go:embed db/migrations/*.sql
 var migrationsFS embed.FS
+
+const migrationsPath = "db/migrations"
+
+// tableNames applies the same identifier rules to backend queries and migrations.
+func tableNames(tablePrefix string) (sqlnames.Names, error) {
+	return sqlnames.New(tablePrefix, sqlnames.Config{
+		QuoteLeft:     "`",
+		QuoteRight:    "`",
+		PrefixIndexes: true,
+	})
+}
+
+// MigrationSource returns the backend's rendered up and down SQL files at
+// the filesystem root for external migration runners. Pass the same prefix
+// used with WithTablePrefix, or "" for the default names. Invalid prefixes
+// return an error. The source can be opened with iofs.New(source, ".").
+func MigrationSource(tablePrefix string) (fs.FS, error) {
+	tables, err := tableNames(tablePrefix)
+	if err != nil {
+		return nil, err
+	}
+	return fs.Sub(tables.MigrationFS(migrationsFS), migrationsPath)
+}
 
 func NewInMemoryBackend(opts ...option) *sqliteBackend {
 	// Use a unique named in-memory database
@@ -65,11 +89,7 @@ func newSqliteBackend(dsn string, opts ...option) *sqliteBackend {
 		opt(options)
 	}
 
-	tables, err := sqlnames.New(options.TablePrefix, sqlnames.Config{
-		QuoteLeft:     "`",
-		QuoteRight:    "`",
-		PrefixIndexes: true,
-	})
+	tables, err := tableNames(options.TablePrefix)
 	if err != nil {
 		panic(err)
 	}
@@ -127,11 +147,7 @@ func NewSqliteBackendWithDB(db *sql.DB, opts ...option) *sqliteBackend {
 		opt(options)
 	}
 
-	tables, err := sqlnames.New(options.TablePrefix, sqlnames.Config{
-		QuoteLeft:     "`",
-		QuoteRight:    "`",
-		PrefixIndexes: true,
-	})
+	tables, err := tableNames(options.TablePrefix)
 	if err != nil {
 		panic(err)
 	}
@@ -194,7 +210,7 @@ func (sb *sqliteBackend) Migrate() error {
 		return fmt.Errorf("creating migration instance: %w", err)
 	}
 
-	migrations, err := sb.tables.MigrationSource(migrationsFS, "db/migrations")
+	migrations, err := sb.tables.MigrationSource(migrationsFS, migrationsPath)
 	if err != nil {
 		return fmt.Errorf("creating migration source: %w", err)
 	}
@@ -252,13 +268,11 @@ func (sb *sqliteBackend) CreateWorkflowInstance(ctx context.Context, instance *w
 	return nil
 }
 
+// createInstance claims the active instance ID with a single insert. The
+// conflict target matches the partial index for WorkflowInstanceStateActive.
+// A duplicate child must leave the transaction usable so its parent can
+// record the sub-workflow failure.
 func (sb *sqliteBackend) createInstance(ctx context.Context, tx *sql.Tx, queue workflow.Queue, wfi *workflow.Instance, metadata *workflow.Metadata) error {
-	// Check for existing instance
-	if err := tx.QueryRowContext(ctx, fmt.Sprintf("SELECT 1 FROM %s WHERE id = ? AND state = ? LIMIT 1", sb.tables.Instances), wfi.InstanceID, core.WorkflowInstanceStateActive).
-		Scan(new(int)); err != sql.ErrNoRows {
-		return backend.ErrInstanceAlreadyExists
-	}
-
 	var parentInstanceID, parentExecutionID *string
 	var parentEventID *int64
 	if wfi.SubWorkflow() {
@@ -272,9 +286,12 @@ func (sb *sqliteBackend) createInstance(ctx context.Context, tx *sql.Tx, queue w
 		return fmt.Errorf("marshaling metadata: %w", err)
 	}
 
-	_, err = tx.ExecContext(
+	result, err := tx.ExecContext(
 		ctx,
-		fmt.Sprintf("INSERT INTO %s (queue, id, execution_id, parent_instance_id, parent_execution_id, parent_schedule_event_id, metadata, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", sb.tables.Instances),
+		fmt.Sprintf(`INSERT INTO %s
+			(queue, id, execution_id, parent_instance_id, parent_execution_id, parent_schedule_event_id, metadata, state)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (id) WHERE state = 0 DO NOTHING`, sb.tables.Instances),
 		string(queue),
 		wfi.InstanceID,
 		wfi.ExecutionID,
@@ -286,6 +303,12 @@ func (sb *sqliteBackend) createInstance(ctx context.Context, tx *sql.Tx, queue w
 	)
 	if err != nil {
 		return fmt.Errorf("inserting workflow instance: %w", err)
+	}
+
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("checking inserted workflow instance: %w", err)
+	} else if n == 0 {
+		return backend.ErrInstanceAlreadyExists
 	}
 
 	return nil
