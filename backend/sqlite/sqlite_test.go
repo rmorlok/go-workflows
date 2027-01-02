@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func Test_SqliteBackendWithCustomMigrationsTable(t *testing.T) {
 	var workflowsVersion int
 	err = db.QueryRow("SELECT version FROM go_workflows_schema_migrations").Scan(&workflowsVersion)
 	require.NoError(t, err)
-	require.Equal(t, 3, workflowsVersion)
+	require.Equal(t, 5, workflowsVersion)
 }
 
 func Test_SqliteBackendWithTablePrefix(t *testing.T) {
@@ -110,7 +111,7 @@ func Test_SqliteBackendWithTablePrefix(t *testing.T) {
 	var workflowsVersion int
 	err = db.QueryRow("SELECT version FROM gw_schema_migrations").Scan(&workflowsVersion)
 	require.NoError(t, err)
-	require.Equal(t, 3, workflowsVersion)
+	require.Equal(t, 5, workflowsVersion)
 
 	assertTablePrefixBackendSmoke(t, b)
 }
@@ -257,4 +258,17 @@ func Test_SqliteBackendWithDB(t *testing.T) {
 		_, err = db.Exec("SELECT 1 FROM instances LIMIT 1")
 		require.NoError(t, err)
 	})
+}
+
+// TestSqliteActiveWorkflowInstance uses two connections to a real file so the
+// pool's single-connection limit cannot serialize starts for us.
+func TestSqliteActiveWorkflowInstance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "active.sqlite")
+	first := NewSqliteBackend(path, WithTablePrefix("gw_"))
+	defer first.Close()
+	second := NewSqliteBackend(path, WithTablePrefix("gw_"), WithApplyMigrations(false))
+	defer second.Close()
+
+	test.ConcurrentWorkflowStarts(t, first, second)
+	test.ActiveWorkflowInstance(t, first)
 }

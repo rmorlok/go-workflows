@@ -31,6 +31,7 @@ type Names struct {
 	Activities    string
 	Attributes    string
 
+	IdxInstancesOneActive                         string
 	IdxInstancesInstanceIDExecutionID             string
 	IdxInstancesIDExecutionID                     string
 	IdxInstancesLockedUntilCompletedAt            string
@@ -85,6 +86,7 @@ func New(tablePrefix string, config Config) (Names, error) {
 	}
 
 	indexes := map[string]*string{
+		"idx_instances_one_active":                                                 &n.IdxInstancesOneActive,
 		"idx_instances_instance_id_execution_id":                                   &n.IdxInstancesInstanceIDExecutionID,
 		"idx_instances_id_execution_id":                                            &n.IdxInstancesIDExecutionID,
 		"idx_instances_locked_until_completed_at":                                  &n.IdxInstancesLockedUntilCompletedAt,
@@ -131,11 +133,18 @@ func (n Names) MigrationsTable(explicit string) string {
 	return n.migrationsTable
 }
 
-func (n Names) MigrationSource(fsys fs.FS, path string) (source.Driver, error) {
-	return iofs.New(renderFS{
+// MigrationFS renders the embedded SQL with the backend's quoted table and
+// index names as each file is opened.
+func (n Names) MigrationFS(fsys fs.FS) fs.FS {
+	return renderFS{
 		fsys: fsys,
 		data: n.templateData(),
-	}, path)
+	}
+}
+
+// MigrationSource opens the rendered migrations for the built-in runner.
+func (n Names) MigrationSource(fsys fs.FS, path string) (source.Driver, error) {
+	return iofs.New(n.MigrationFS(fsys), path)
 }
 
 func (n Names) templateData() map[string]string {
@@ -146,6 +155,7 @@ func (n Names) templateData() map[string]string {
 		"Activities":    n.Activities,
 		"Attributes":    n.Attributes,
 
+		"IdxInstancesOneActive":                         n.IdxInstancesOneActive,
 		"IdxInstancesInstanceIDExecutionID":             n.IdxInstancesInstanceIDExecutionID,
 		"IdxInstancesIDExecutionID":                     n.IdxInstancesIDExecutionID,
 		"IdxInstancesLockedUntilCompletedAt":            n.IdxInstancesLockedUntilCompletedAt,

@@ -149,7 +149,7 @@ func Test_PostgresBackendWithCustomMigrationsTable(t *testing.T) {
 	var workflowsVersion int
 	err = db.QueryRow("SELECT version FROM go_workflows_schema_migrations").Scan(&workflowsVersion)
 	require.NoError(t, err)
-	require.Equal(t, 1, workflowsVersion)
+	require.Equal(t, 2, workflowsVersion)
 }
 
 func Test_PostgresBackendWithTablePrefix(t *testing.T) {
@@ -204,7 +204,7 @@ func Test_PostgresBackendWithTablePrefix(t *testing.T) {
 	var workflowsVersion int
 	err = db.QueryRow("SELECT version FROM gw_schema_migrations").Scan(&workflowsVersion)
 	require.NoError(t, err)
-	require.Equal(t, 1, workflowsVersion)
+	require.Equal(t, 2, workflowsVersion)
 
 	assertTablePrefixBackendSmoke(t, b)
 }
@@ -460,4 +460,28 @@ func Test_PostgresBackendWithDB(t *testing.T) {
 			t.Errorf("Table should exist after migrations: %v", err)
 		}
 	})
+}
+
+// TestPostgresActiveWorkflowInstance gives both API clients independent pools
+// against a single prefixed schema in a disposable database.
+func TestPostgresActiveWorkflowInstance(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+
+	admin, err := sql.Open("pgx", fmt.Sprintf("host=localhost port=5432 user=%s password=%s dbname=postgres sslmode=disable", testUser, testPassword))
+	require.NoError(t, err)
+	defer admin.Close()
+	name := "test_active_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	_, err = admin.Exec("CREATE DATABASE " + name)
+	require.NoError(t, err)
+	defer admin.Exec("DROP DATABASE " + name)
+
+	first := NewPostgresBackend("localhost", 5432, testUser, testPassword, name, WithTablePrefix("gw_"))
+	defer first.Close()
+	second := NewPostgresBackend("localhost", 5432, testUser, testPassword, name, WithTablePrefix("gw_"), WithApplyMigrations(false))
+	defer second.Close()
+
+	test.ConcurrentWorkflowStarts(t, first, second)
+	test.ActiveWorkflowInstance(t, first)
 }

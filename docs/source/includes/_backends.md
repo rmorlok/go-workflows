@@ -51,7 +51,7 @@ backend := sqlite.NewSqliteBackendWithDB(db, sqlite.WithApplyMigrations(true))
 
 ### Schema
 
-See `migrations/sqlite` for the schema and migrations. Main tables:
+The migrations in `backend/sqlite/db/migrations` create the following tables.
 
 - `instances` - Tracks workflow instances. Functions as instance queue joined with `pending_events`
 - `pending_events` - Pending events for workflow instances
@@ -147,7 +147,7 @@ backend := postgres.NewPostgresBackendWithDB(db, postgres.WithApplyMigrations(tr
 
 ### Schema
 
-See `migrations/postgres` for the schema and migrations. Main tables:
+The migrations in `backend/postgres/db/migrations` create the following tables.
 
 - `instances` - Tracks workflow instances. Functions as instance queue joined with `pending_events`
 - `pending_events` - Pending events for workflow instances
@@ -160,6 +160,42 @@ See `migrations/postgres` for the schema and migrations. Main tables:
 SQLite, MySQL, and PostgreSQL can share a database with a host application by using `WithTablePrefix`. For example, `sqlite.WithTablePrefix("gw_")` changes go-workflows tables such as `instances` and `history` to `gw_instances` and `gw_history`. Unless `WithMigrationsTable` is set explicitly, the migrations table is also prefixed, for example `gw_schema_migrations`.
 
 Table prefixes must produce valid SQL identifiers containing only letters, digits, and underscores, with a letter or underscore as the first character.
+
+### Running Migrations Externally
+
+If your application manages migrations, use `sqlite.MigrationSource(prefix)` or `postgres.MigrationSource(prefix)` to get the same SQL files used by the backend. Each returns an `fs.FS` with up and down migrations at the root. Use the same prefix as `WithTablePrefix`, or `""` for the default names.
+
+This example opens the PostgreSQL migrations with golang-migrate's `source/iofs` package.
+
+```go
+files, err := postgres.MigrationSource("gw_")
+if err != nil {
+    return err
+}
+source, err := iofs.New(files, ".")
+if err != nil {
+    return err
+}
+defer source.Close()
+```
+
+Configure your runner to track these migrations in a dedicated table such as `gw_schema_migrations`. Apply them before starting the backend with `WithTablePrefix("gw_")` and `WithApplyMigrations(false)`.
+
+### Active Executions on SQLite and PostgreSQL
+
+Apply PostgreSQL migration 2 or SQLite migration 5 before upgrading clients and workers. The new unique index allows only one active execution per instance ID. If an older deployment has multiple active executions for the same ID, resolve them before migrating. The migration fails on duplicates and never chooses an execution to keep. SQLite migration 4 also makes existing Go timestamps readable across SQLite drivers.
+
+When concurrent starts use the same ID, one succeeds and the others return `backend.ErrInstanceAlreadyExists`. An ID can be reused after completion. To inspect the current execution, call the client with the instance ID.
+
+```go
+active, err := c.GetActiveWorkflowInstance(ctx, instanceID)
+if err != nil {
+    return err
+}
+log.Printf("%s is running on %s as %s", active.Name, active.Queue, active.Instance.ExecutionID)
+```
+
+The result includes the effective queue and the original encoded inputs, even before the first task is processed. Use the backend's converter to decode `active.Inputs` and verify the intended operation before joining it. The execution can finish between starting and looking it up. The lookup returns `backend.ErrInstanceNotFound` when no execution is active and `backend.ErrInvalidWorkflowStart` for a missing or ambiguous start. Backends without the optional `backend.ActiveWorkflowInstanceReader` capability return `backend.ErrNotSupported`.
 
 ## Redis
 

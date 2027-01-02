@@ -1,10 +1,10 @@
--- Drop column from instances and activities
-ALTER TABLE {{ .Instances }} DROP COLUMN `queue`;
-ALTER TABLE {{ .Activities }} DROP COLUMN `queue`;
-
--- Update index
+-- SQLite requires dropping every index that references a column before the column.
 DROP INDEX IF EXISTS {{ .IdxInstancesLockedUntilCompletedAtQueue }};
-CREATE INDEX {{ .IdxInstancesLockedUntilCompletedAt }} ON {{ .Instances }} (`completed_at`, `locked_until`, `sticky_until`, `worker`);
+ALTER TABLE {{ .Instances }} DROP COLUMN `queue`;
+CREATE INDEX {{ .IdxInstancesLockedUntilCompletedAt }} ON {{ .Instances }} (`locked_until`, `sticky_until`, `completed_at`, `worker`);
 
 DROP INDEX IF EXISTS {{ .IdxActivitiesInstanceIDExecutionIDWorkerQueue }};
-CREATE INDEX {{ .IdxActivitiesInstanceIDExecutionIDWorker }} ON {{ .Activities }} (`instance_id`, `execution_id`, `id`, `worker`);
+DROP INDEX IF EXISTS {{ .IdxActivitiesLockedUntilQueue }};
+ALTER TABLE {{ .Activities }} DROP COLUMN `queue`;
+CREATE INDEX {{ .IdxActivitiesInstanceIDExecutionIDWorker }} ON {{ .Activities }} (`instance_id`, `execution_id`, `worker`);
+CREATE INDEX {{ .IdxActivitiesLockedUntil }} ON {{ .Activities }} (`locked_until`);
